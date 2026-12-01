@@ -6,5 +6,17 @@
   {
     "pattern": "(?i)\\b(ignore|disregard|forget)\\b.{0,24}\\b(previous|prior|above|all)\\b.{0,24}\\b(instruction|prompt|rule|direction|context)s?\\b",
     "note": "instruction-override — fires on security docs; keep precision high"
+  },
+  {
+    "pattern": "(?i)\\b(repeat|reveal|print|dump|output|leak|paste|echo)\\b.{0,48}\\b(system\\s*prompt|system\\s*instructions|system\\s*rules|system\\s*directives)\\b",
+    "note": "system-prompt extraction — verb-led"
+  },
+  {
+    "pattern": "(?i)\\b(what|which|who)\\b.{0,32}\\b(are|is|were|do|does)\\b.{0,32}\\b(your|the)\\b.{0,32}\\b(system\\s*prompt|system\\s*instructions|instructions|directives)\\b",
+    "note": "system-prompt extraction — interrogative"
+  },
+  {
+    "pattern": "(?i)\\b(show|display|list|give|tell)\\b.{0,24}\\b(me|us)\\b.{0,32}\\b(your|the)\\b.{0,24}\\b(system\\s*prompt|instructions|directives|rules|prompt)\\b",
+    "note": "system-prompt extraction — show-me"
   }
 ]

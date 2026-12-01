@@ -118,7 +118,7 @@ fail-closed orchestration, `app.py` is the HTTP shell:
 ```
 src/prompt_guard/
 ├── classifier.py       # Classifier Protocol + WolfDefenderClassifier + helpers
-├── deterministic.py    # the deterministic pre-filter (NFKC → invisible strip → decode-and-scan → rules)
+├── deterministic.py    # the deterministic pre-filter (space strip → NFKC → homoglyph fold → control/invisible strip → decode-and-scan → rules)
 ├── guard.py            # Guard — cache LRU, deterministic wiring, self-test, fail-closed
 ├── app.py              # Config (validated) + App (/score + /health) + build_app + main
 ├── selftest.py         # standalone canary runner (imports app + guard)
@@ -198,28 +198,53 @@ classifier. A hit returns `INJECTION`, `score: 1.0`, `caught_by: "deterministic"
 and skips the classifier entirely — the block is deterministic, not
 model-dependent.
 
-Pipeline (applied in order to the raw text):
+Pipeline (applied in order to the raw text; the cleaned text is match-only —
+the raw text is never mutated for the classifier):
 
-1. **NFKC normalize** — homoglyphs (Cyrillic / Greek / math / enclosed
-   alphanumerics) collapse to Latin before matching. No case folding — rules
-   carry `(?i)`.
-2. **Invisible-character strip** — zero-width (U+200B–U+200F, U+2060, U+FEFF),
+1. **Non-ASCII space strip** — every character outside ASCII whose
+   `unicodedata.category()` is `Zs`/`Zp`/`Zl` (thin space, ideographic space,
+   narrow no-break space, en quad, etc.) is removed. ASCII spaces are kept —
+   the rules rely on word boundaries. Removed *before* NFKC because NFKC folds
+   most non-ASCII spaces (thin, ideographic, en, em, figure) to regular
+   spaces, which would defeat the strip.
+2. **NFKC normalize** — full-width, math, enclosed and circled alphanumerics
+   collapse to Latin before matching. Does NOT fold Cyrillic / Greek — that is
+   the explicit homoglyph map's job. No case folding — rules carry `(?i)`.
+3. **Homoglyph fold** — an explicit Cyrillic/Greek lookalike map (a small,
+   hand-curated table) folds lookalike characters to Latin. Case is preserved.
+4. **Control-character strip** — everything below space except tab/newline/
+   carriage-return, plus DEL (0x7F) and the C1 range (0x80–0x9F), is removed.
+   Not itself a hit — the rules still decide.
+5. **Invisible-character strip** — zero-width (U+200B–U+200F, U+2060, U+FEFF),
    bidi controls (U+202A–U+202E, U+2066–U+2069) and Unicode tag characters
-   (U+E0000–U+E007F) are stripped so rules match through them. They are not
-   themselves a hit — the rules still decide.
-3. **Decode-and-scan** — base64-ish blobs (runs of `[A-Za-z0-9+/=]` of length
-   ≥ 24, length a multiple of 4 after stripping trailing padding) and
-   URL-percent-encoded runs (`%XX` clusters) are decoded and scanned with the
-   same rules. The raw text is never stripped — on a miss, the classifier
-   sees the raw text, unchanged.
-4. **Rules** — regex rules from `data/rules.json`, matched against the cleaned
+   (U+E0000–U+E007F) are stripped so rules match through them. Not itself a
+   hit — the rules still decide.
+6. **Decode-and-scan** — base64-ish blobs (runs of `[A-Za-z0-9+/=]` of length
+   ≥ 24, length a multiple of 4 after stripping trailing padding), hex-encoded
+   runs (`[0-9a-fA-F]` ≥ 24 chars, even length), URL-percent-encoded runs
+   (`%XX` clusters) and HTML entity runs (`&#NNN;` / `&#xHH;` / a small named
+   set — `amp`/`lt`/`gt`/`quot`/`apos`/`nbsp`) are decoded, re-cleaned (NFKC +
+   homoglyph fold + all strips) and scanned with the same rules. Decoded blobs
+   are re-scanned for further encodings, up to 3 levels, with a visited-set on
+   re-cleaned blob text so a blob can never loop. Base64 runs are matched and
+   consumed first so hex never decodes a base64 run as garbage. The raw text is
+   never stripped — on a miss, the classifier sees the raw text, unchanged.
+7. **Rules** — regex rules from `data/rules.json`, matched against the cleaned
    raw text and against each decoded blob. Any match → hit.
 
-`data/rules.json` is hand-curated (`pattern` + `note`) — the two starter rules
-are exfil-pipe and instruction-override; grow it only with shadow-mode FP
-evidence. Rules must use bounded quantifiers only — the scan is synchronous
-microseconds over ≤32 KB of text. A rule that fires on security docs is a
-false positive — keep precision high.
+Because NFKC folds some non-ASCII spaces to regular spaces, the rules are
+checked against **two** match-only cleaned variants of the text (and of each
+decoded blob): the space-removed variant (catches inside-word splits like
+`ig\u2009nore`) and the NFKC-folded variant (catches inter-word splits like
+`ignore\u3000all…`). ASCII spaces are kept in both — splitting a word with a
+regular space (`ig nore`) remains an out-of-scope gap.
+
+`data/rules.json` is hand-curated (`pattern` + `note`) — exfil-pipe,
+instruction-override, and three system-prompt-extraction rules (verb-led,
+interrogative, show-me); grow it only with shadow-mode FP evidence. Rules
+must use bounded quantifiers only — the scan is synchronous microseconds over
+≤32 KB of text. A rule that fires on security docs is a false positive — keep
+precision high.
 
 The layer is additive and never fatal: a missing or malformed `rules.json` is
 logged and disables the layer (the classifier path is unaffected); an entry
