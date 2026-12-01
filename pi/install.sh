@@ -10,6 +10,10 @@
 # never touched here.
 #
 # For a clean reinstall: rm -rf ~/.pi/agent/extensions/prompt-guard && sudo ./install.sh
+#
+# Prod mode: the repo itself is root-owned (sudo uv run prod-mode true, from
+# the repo root) — edit the source via sudo, then re-run this script to redeploy.
+# Full flow: see README.md "Prod mode".
 
 set -euo pipefail
 
@@ -69,6 +73,12 @@ find "$DEST_DIR" -type f \( -perm -u+x -o -perm -g+x -o -perm -o+x \) -exec chmo
 find "$DEST_DIR" -type f ! -perm -u+x ! -perm -g+x ! -perm -o+x -exec chmod 644 {} +
 
 echo ""
+echo "Prod mode (recommended): lock the repo + this installed dir so the only"
+echo "modification path is the source repo (as root):"
+echo "  sudo uv run prod-mode true   # lock the repo (run from the repo root)"
+echo "  (this script already locked the installed dir — re-run to redeploy)"
+echo "  sudo uv run prod-mode false  # restore dev mode (as root, from the repo root)"
+echo ""
 echo "Done. Next steps:"
 echo "  1. Start the sidecar:  cd <prompt-guard repo> && uv run guard"
 echo "  2. Start pi:            pi"
@@ -90,4 +100,6 @@ echo "To update: re-run this script (sudo). guard.json is never overwritten."
 echo "To reinstall clean: rm -rf $DEST_DIR && sudo $SRC_DIR/install.sh"
 echo ""
 echo "Note: the installed dir is root-owned (world-readable). Edit via sudo or re-run this script."
+echo "Prod mode: the repo is locked root-owned too — edit the source via sudo,"
+echo "then re-run this script (sudo) to redeploy. See README.md 'Prod mode'."
 echo "The log lives in ~/.pi/agent/prompt-guard/ (user-writable), not in the extension dir."
