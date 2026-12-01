@@ -5,12 +5,34 @@ Python sidecar that scores *untrusted* text (tool results, web fetches, external
 file reads) with Patronus **Wolf Defender Small** (ModernBert, 141M, Apache-2.0)
 before it reaches the LLM. Local, zero-network, separate process.
 
-Phase 1 is this server. The pi extension (Phase 2) consumes the API below.
+The repo holds two modules: the **sidecar server** (this directory) and the **pi extension** (`pi/`). The extension consumes the API below.
+
+## Quickstart
+
+```bash
+git clone <repo-url> && cd prompt-guard
+uv sync
+uv run hf download patronus-studio/wolf-defender-prompt-injection-small
+uv run guard
+```
+
+That starts the sidecar on `127.0.0.1:8090`. Verify it:
+
+```bash
+curl -s localhost:8090/health
+```
+
+`"ok": true` means the model loaded and every canary passed. The model is loaded
+from the local HuggingFace cache (`local_files_only=True`) — the `hf download`
+step fills that cache once; after it, the sidecar needs no network.
+
+For the pi extension, see `pi/README.md`.
 
 ## Run
 
+See the Quickstart above for the first run.
+
 ```bash
-cd prompt-guard
 uv sync          # first time / after dep changes (reproduces the venv)
 uv run guard     # runs the server in the foreground, Ctrl+C to stop
 ```
@@ -77,7 +99,7 @@ PG_DEVICE=mps uv run prompt-guard-selftest   # compare p50 latency
 { "verdict": "GUARD_ERROR", "status": 422, "error": "'text' must be a string" }
 ```
 
-`GUARD_UNAVAILABLE` is **not** emitted by this server — the Phase 2 caller
+`GUARD_UNAVAILABLE` is **not** emitted by this server — the pi extension
 synthesizes it on connection failure / timeout.
 
 ### `GET /health`
@@ -104,7 +126,7 @@ fail-closed orchestration, `app.py` is the HTTP shell:
 ```
 src/prompt_guard/
 ├── classifier.py       # Classifier Protocol + WolfDefenderClassifier + helpers
-├── deterministic.py    # the Phase 3 pre-filter (NFKC → invisible strip → decode-and-scan → rules)
+├── deterministic.py    # the deterministic pre-filter (NFKC → invisible strip → decode-and-scan → rules)
 ├── guard.py            # Guard — cache LRU, deterministic wiring, self-test, fail-closed
 ├── app.py              # Config (validated) + App (/score + /health) + build_app + main
 ├── selftest.py         # standalone canary runner (imports app + guard)
@@ -160,9 +182,9 @@ local state. A missing or malformed file is logged and falls back to defaults:
 | `rules_enabled` | `PG_RULES_ENABLED` | `true` | Deterministic pre-filter on/off. `"0"`/`"false"`/`"off"` → false, anything else → true |
 
 **Model cache:** the model is loaded from the HuggingFace cache with
-`local_files_only=True`. If you prune the cache, either `hf download`
-`patronus-studio/wolf-defender-prompt-injection-small` or temporarily remove
-`local_files_only` for a one-time re-download.
+`local_files_only=True`. To fill or refill it: `uv run hf download
+patronus-studio/wolf-defender-prompt-injection-small` (or temporarily remove
+`local_files_only` for a one-time re-download).
 
 ## Fail-closed semantics
 
@@ -175,9 +197,9 @@ local state. A missing or malformed file is logged and falls back to defaults:
 | Model failed to load at boot + no rule hit | process stays up; `/health` shows `ok:false` with the reason; every `/score` → `500 GUARD_ERROR` |
 | Model failed to load at boot + rule hit | `200` INJECTION (`caught_by: "deterministic"`) — the block is deterministic, not model-dependent |
 | Malformed request body (not JSON / no `text` string) | `422` `GUARD_ERROR` (`status:422`) — a caller bug; callers should reject their own request, and it is *not* a model failure |
-| Process down / port closed | connection refused → **Phase 2 caller** synthesizes `GUARD_UNAVAILABLE` and blocks |
+| Process down / port closed | connection refused → **pi extension** synthesizes `GUARD_UNAVAILABLE` and blocks |
 
-`GUARD_ERROR` and `GUARD_UNAVAILABLE` are both **blocking** in Phase 2.
+`GUARD_ERROR` and `GUARD_UNAVAILABLE` are both **blocking** in the pi extension.
 
 ## Prod mode
 
@@ -226,9 +248,9 @@ A canary miss sets `all_correct: false` — a *visible* signal (e.g. the
 agentic-FP canary may legitimately read INJECTION at the model's ~1% FPR;
 the fix is to raise `threshold`, not to "correct" the model). `uv run prompt-guard-selftest` runs the same corpus standalone for the Metal-vs-CPU measurement.
 
-## Phase 2 — the pi extension
+## The pi extension
 
-The Phase 2 pi extension is built and installed from this repo (`pi/`). It
+The pi extension is built and installed from this repo (`pi/`). It
 consumes the API above: `POST /score` on every untrusted tool result, `GUARD_ERROR`
 / connection failure → `GUARD_UNAVAILABLE` → block; shadow mode logs +
 annotates instead of blocking. See `pi/README.md` for install/usage, and
@@ -245,7 +267,7 @@ They are deliberately separate files — separate processes,
 separate concerns. This README is the contract of record for the sidecar API;
 `pi/README.md` is the contract of record for the extension.
 
-## Phase-2 handoff
+## pi extension handoff
 
 The pi extension reads `guard.json` (port/threshold/mode), `POST /score` with
 a timeout on each untrusted tool result, and maps outcomes to policy —

@@ -1,7 +1,7 @@
 /**
  * index.ts — the prompt-guard pi extension.
  *
- * Hooks every `tool_result`, scores its text against the Phase 1 sidecar,
+ * Hooks every `tool_result`, scores its text against the sidecar,
  * and applies fail-closed policy:
  *   enforce + block  → stub replaces content, isError: true, details kept
  *   shadow  + block  → original content + annotation, structuredContent kept

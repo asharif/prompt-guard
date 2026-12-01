@@ -156,7 +156,7 @@ class App:
         except Exception:
             # 422 = malformed *request* (caller bug), not a model failure.
             # status lets the caller distinguish it from the blocking
-            # GUARD_ERROR 500 — Phase 2 must not treat a 422 as an injection.
+            # GUARD_ERROR 500 — the pi extension must not treat a 422 as an injection.
             return JSONResponse(status_code=422, content={
                 "verdict": "GUARD_ERROR", "status": 422,
                 "error": "request body must be a JSON object with a 'text' string"})

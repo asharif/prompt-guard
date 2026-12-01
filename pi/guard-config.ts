@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 export interface GuardConfig {
   /** "shadow" (default) logs + annotates, never blocks; "enforce" blocks. */
   mode: "shadow" | "enforce";
-  /** The Phase 1 sidecar's port (default 8090, matches the server default). */
+  /** The sidecar's port (default 8090, matches the server default). */
   port: number;
   /** Extension-side policy (D3): block when score > threshold. Strict >. */
   threshold: number;

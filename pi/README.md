@@ -1,4 +1,4 @@
-# prompt-guard — pi extension (Phase 2)
+# prompt-guard — pi extension
 
 The pi-side extension of the fail-closed prompt-injection guard. It hooks every
 `tool_result`, extracts the text, scores it via the prompt-guard sidecar

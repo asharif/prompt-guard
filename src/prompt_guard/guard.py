@@ -8,7 +8,7 @@ only.
 
 Fail-closed: the server NEVER fabricates BENIGN. Outcomes:
   200 verdict BENIGN|INJECTION | 500 verdict GUARD_ERROR (model failed) |
-  process down → the caller synthesizes GUARD_UNAVAILABLE (Phase 2).
+  process down → the caller synthesizes GUARD_UNAVAILABLE (the pi extension).
 """
 from __future__ import annotations
 

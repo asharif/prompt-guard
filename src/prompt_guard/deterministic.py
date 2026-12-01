@@ -1,4 +1,4 @@
-"""deterministic.py — the Phase 3 deterministic pre-filter.
+"""deterministic.py — the deterministic pre-filter.
 
 A non-model, non-network scan that runs BEFORE the classifier in /score.
 A rule hit returns INJECTION with score 1.0 and skips the classifier
