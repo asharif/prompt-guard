@@ -62,7 +62,7 @@ filesystem-based scout cache.
 .
 ├── .gitignore          # .venv/ __pycache__/ guard.log *.pyc pi/node_modules/ pi/coverage/
 ├── .python-version     # 3.12
-├── README.md           # run instructions, API contract, config table, fail-closed semantics, pi extension handoff
+├── README.md           # quickstart, API contract, config table, fail-closed semantics, pi extension handoff
 ├── SCOUT.md            # this file (local scout cache, tracked)
 ├── guard.json.default  # example template (shipped); guard.json is local + gitignored
 ├── pyproject.toml      # uv project: 5 runtime deps + coverage (dev); [project.scripts] guard + prompt-guard-selftest + prod-mode; [tool.coverage.*] gate ≥90%

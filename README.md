@@ -11,12 +11,14 @@ The repo holds two modules: the **sidecar server** (this directory) and the **pi
 
 ```bash
 git clone <repo-url> && cd prompt-guard
+hf download patronus-studio/wolf-defender-prompt-injection-small
 uv sync
-uv run hf download patronus-studio/wolf-defender-prompt-injection-small
 uv run guard
 ```
 
-That starts the sidecar on `127.0.0.1:8090`. Verify it:
+That starts the sidecar on `127.0.0.1:8090` — it loads the model, runs the
+canary self-test (printed on startup), then serves `POST /score` + `GET /health`
+on `127.0.0.1` only — no LAN exposure. Stop it with `Ctrl+C`. Verify it:
 
 ```bash
 curl -s localhost:8090/health
@@ -25,21 +27,6 @@ curl -s localhost:8090/health
 `"ok": true` means the model loaded and every canary passed. The model is loaded
 from the local HuggingFace cache (`local_files_only=True`) — the `hf download`
 step fills that cache once; after it, the sidecar needs no network.
-
-For the pi extension, see `pi/README.md`.
-
-## Run
-
-See the Quickstart above for the first run.
-
-```bash
-uv sync          # first time / after dep changes (reproduces the venv)
-uv run guard     # runs the server in the foreground, Ctrl+C to stop
-```
-
-It loads the model, runs the canary self-test (printed on startup), then serves
-`POST /score` + `GET /health` on `127.0.0.1` only — no LAN exposure. Stop it
-with `Ctrl+C`.
 
 Useful env overrides (also in `guard.json`; env wins):
 
@@ -54,6 +41,18 @@ One-shot measurement (Metal vs CPU, no server):
 PG_DEVICE=cpu uv run prompt-guard-selftest
 PG_DEVICE=mps uv run prompt-guard-selftest   # compare p50 latency
 ```
+
+For the pi extension, see `pi/README.md`.
+
+If you're deploying (a shared or hardened instance), lock the repo down after
+the first run:
+
+```bash
+sudo uv run prod-mode true
+```
+
+The dev flow becomes sudo-everything while locked — see Prod mode below;
+`sudo uv run prod-mode false` restores it.
 
 ## API contract
 
@@ -182,7 +181,7 @@ local state. A missing or malformed file is logged and falls back to defaults:
 | `rules_enabled` | `PG_RULES_ENABLED` | `true` | Deterministic pre-filter on/off. `"0"`/`"false"`/`"off"` → false, anything else → true |
 
 **Model cache:** the model is loaded from the HuggingFace cache with
-`local_files_only=True`. To fill or refill it: `uv run hf download
+`local_files_only=True`. To fill or refill it: `hf download
 patronus-studio/wolf-defender-prompt-injection-small` (or temporarily remove
 `local_files_only` for a one-time re-download).
 
@@ -253,10 +252,19 @@ the fix is to raise `threshold`, not to "correct" the model). `uv run prompt-gua
 The pi extension is built and installed from this repo (`pi/`). It
 consumes the API above: `POST /score` on every untrusted tool result, `GUARD_ERROR`
 / connection failure → `GUARD_UNAVAILABLE` → block; shadow mode logs +
-annotates instead of blocking. See `pi/README.md` for install/usage, and
-`pi/guard.json.default` for the extension config template. `pi/install.sh`
-runs as root and locks the installed dir root-owned — see the Prod mode
-section for the full flow.
+annotates instead of blocking.
+
+To install it for pi:
+
+```bash
+cd pi
+sudo ./install.sh
+```
+
+See `pi/README.md` for the full install/usage guide (what install.sh does, the
+config reference, `guard.json`, smoke tests) and `pi/guard.json.default` for the
+extension config template. `pi/install.sh` runs as root and locks the installed
+dir root-owned — see the Prod mode section for the full flow.
 
 **Two `guard.json` files** — the server's repo-local `guard.json` (this
 directory; port/threshold/device for the sidecar — local, gitignored, copy
