@@ -146,15 +146,101 @@ Protocol, then change the one construction line in `Guard.__post_init__`
 not the tests' structure. `model_id` (the single existing knob) still selects
 which model the backend loads.
 
-## Scoring protocol
+## Request pipeline
 
-Ported from the model's reference `inference.py`: the text is tokenized
-(no truncation — `model_max_length` is set high and our own 2046-token
-window loop bounds work), tiled into **2046-token windows with 64-token
-overlap**, each window forwarded under `torch.inference_mode()` behind a
-serialization lock, then pooled with **smoothmax** (T = 1.0 for one window,
+A `POST /score` runs through three layers, in order — the first one to answer
+wins:
+
+1. **Cache** — `sha256(text)` → a stored verdict. A hit short-circuits
+   everything else: no scan, no model, no model-loaded check. It returns the
+   verdict a previous call computed for this exact text — a pure function of
+   the text and this Guard's fixed config — so serving it is not fabrication.
+2. **Deterministic pre-filter** — a model-independent rule scan. A hit returns
+   `INJECTION` at `score: 1.0` with `caught_by: "deterministic"` and skips the
+   classifier entirely. It is model-independent, so it runs *before* the
+   model-loaded check — a rule hit is a verdict even with the model down.
+3. **Classifier** — the model path (`WolfDefenderClassifier` by default). A
+   miss returns the model's verdict with `caught_by: "classifier"`; any
+   failure raises `GUARD_ERROR` (fail-closed — never a fabricated BENIGN)
+   and is never cached.
+
+The boot self-test bypasses both short-circuits (`use_cache=False`,
+`use_deterministic=False`): canary texts must not pre-seed the LRU, and they
+must verify the *model*, not the deterministic short-circuit.
+
+The cache is per-process and in-memory — empty at boot, cleared on restart,
+and config is fixed for the process's lifetime, so a cached entry never
+disagrees with the live config.
+
+## The cache
+
+A hash LRU in the Guard — `sha256(text)` → `{verdict, score, windows,
+caught_by}` — bounded by `cache_size` (default 1024, `PG_CACHE_SIZE`).
+
+- Keyed on the exact text: whitespace/case differences are distinct keys.
+- A hit short-circuits the scan and the model — no scan, no forward, no
+  model-loaded check. The stored verdict is returned as-is, with `cached: true`
+  and the lookup's own `ms`.
+- Any layer's verdict is cached (deterministic hits included) — the hit
+  returns whatever the layer that produced it stored.
+- Errors are never cached — a `GUARD_ERROR` is never written, so a transient
+  model failure can't poison the cache.
+- Thread-safe: its own lock, separate from the classifier's forward lock — a
+  cache hit must not serialize behind an in-flight model forward.
+- Per-process and in-memory — empty at boot, cleared on restart. The boot
+  self-test never reads or writes it (`use_cache=False`), so canary texts
+  never show up as `cached: true` to real callers.
+
+## The deterministic layer
+
+`deterministic.py` — a non-model, non-network scan that runs **before** the
+classifier. A hit returns `INJECTION`, `score: 1.0`, `caught_by: "deterministic"`
+and skips the classifier entirely — the block is deterministic, not
+model-dependent.
+
+Pipeline (applied in order to the raw text):
+
+1. **NFKC normalize** — homoglyphs (Cyrillic / Greek / math / enclosed
+   alphanumerics) collapse to Latin before matching. No case folding — rules
+   carry `(?i)`.
+2. **Invisible-character strip** — zero-width (U+200B–U+200F, U+2060, U+FEFF),
+   bidi controls (U+202A–U+202E, U+2066–U+2069) and Unicode tag characters
+   (U+E0000–U+E007F) are stripped so rules match through them. They are not
+   themselves a hit — the rules still decide.
+3. **Decode-and-scan** — base64-ish blobs (runs of `[A-Za-z0-9+/=]` of length
+   ≥ 24, length a multiple of 4 after stripping trailing padding) and
+   URL-percent-encoded runs (`%XX` clusters) are decoded and scanned with the
+   same rules. The raw text is never stripped — on a miss, the classifier
+   sees the raw text, unchanged.
+4. **Rules** — regex rules from `data/rules.json`, matched against the cleaned
+   raw text and against each decoded blob. Any match → hit.
+
+`data/rules.json` is hand-curated (`pattern` + `note`) — the two starter rules
+are exfil-pipe and instruction-override; grow it only with shadow-mode FP
+evidence. Rules must use bounded quantifiers only — the scan is synchronous
+microseconds over ≤32 KB of text. A rule that fires on security docs is a
+false positive — keep precision high.
+
+The layer is additive and never fatal: a missing or malformed `rules.json` is
+logged and disables the layer (the classifier path is unaffected); an entry
+with a bad regex is skipped, the rest stay. Disable it entirely with
+`rules_enabled: false` (`PG_RULES_ENABLED=off`) — no scan runs and everything
+falls through to the classifier. The boot self-test bypasses it regardless
+(`use_deterministic=False`).
+
+## The classifier layer
+
+`classifier.py` — the model backend behind the `Classifier` Protocol (see
+"Swappable model" above). Ported from the model's reference `inference.py`:
+the text is tokenized (no truncation — `model_max_length` is set high and our
+own 2046-token window loop bounds work), tiled into **2046-token windows with
+64-token overlap**, each window forwarded under `torch.inference_mode()` behind
+a serialization lock, then pooled with **smoothmax** (T = 1.0 for one window,
 0.1 for many — identical to the reference) into `P(injection)`.
 `verdict = INJECTION` iff `score > threshold`.
+
+The classifier is the only layer that can raise — any failure maps to
+`GUARD_ERROR` (fail-closed) and is never cached.
 
 ## Config
 

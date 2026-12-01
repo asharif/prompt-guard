@@ -62,7 +62,7 @@ filesystem-based scout cache.
 .
 ├── .gitignore          # .venv/ __pycache__/ guard.log *.pyc pi/node_modules/ pi/coverage/
 ├── .python-version     # 3.12
-├── README.md           # quickstart, API contract, config table, fail-closed semantics, pi extension handoff
+├── README.md           # quickstart, API contract, request pipeline + layer details (cache / deterministic / classifier), config table, fail-closed semantics, pi extension handoff
 ├── SCOUT.md            # this file (local scout cache, tracked)
 ├── guard.json.default  # example template (shipped); guard.json is local + gitignored
 ├── pyproject.toml      # uv project: 5 runtime deps + coverage (dev); [project.scripts] guard + prompt-guard-selftest + prod-mode; [tool.coverage.*] gate ≥90%
@@ -109,7 +109,7 @@ filesystem-based scout cache.
 | `src/prompt_guard/selftest.py` | `uv run prompt-guard-selftest` — loads model standalone, runs canaries, prints table + device + p50. Exit 0 iff all correct. The tool to compare `PG_DEVICE=mps` vs `cpu` latency. |
 | `tests/` | 133 `unittest` cases, no model weights, per-module files: `test_classifier.py` (window_tokens/smoothmax_pool/resolve_device/WolfDefenderClassifier load+score with mocked transformers/Protocol conformance), `test_guard.py` (injected-mock classifier, cache LRU hit/eviction/race, exactly-once write, fail-closed, run_selftest, load_canaries, load delegation), `test_deterministic.py` (loader edge cases, pipeline, deterministic scoring, cache-first flow), `test_app.py` (Config validation file/env/malformed, App routes 422/200/500, health, build_app, main), `test_selftest.py` (exit codes 0/1/2), `test_prod_mode.py` (argv parsing, subprocess invocation + exit-code propagation, repo-root resolution). Run: `uv run python -m unittest discover -s tests`. |
 | `pyproject.toml` | Runtime deps: `transformers>=5.10.2`, `torch>=2.4`, `fastapi>=0.110`, `uvicorn>=0.29`, `huggingface-hub>=1.5` (floor must track transformers' own `huggingface-hub` requirement — currently `<2.0`). Dev dep: `coverage>=7.17.5`. `[project.scripts]` `guard = "prompt_guard.app:main"`. `[tool.coverage.*]`: `source = ["prompt_guard"]`, `fail_under = 90`, `show_missing`, excludes `__main__` blocks + `...` stubs. Hatchling wheel ships only the `src/prompt_guard` package (code + `data/rules.json` + `data/canaries.json`) — tests, docs, `pi/` and the lockfile stay out. |
-| `README.md` | The contract of record for the pi extension: `/score` + `/health` shapes, fail-closed outcome table, config table, pi extension handoff. **Update it whenever the API or config changes.** |
+| `README.md` | The contract of record for the pi extension: `/score` + `/health` shapes, the three-layer request pipeline (cache → deterministic → classifier) with per-layer detail, fail-closed outcome table, config table, pi extension handoff. **Update it whenever the API or config changes.** |
 | `pi/index.ts` | pi extension entry — `tool_result` (score + policy), `session_start`/`session_shutdown` (log handle + footer), `/guard` command, belowEditor footer widget. |
 | `pi/guard-client.ts` | `/score` client — AbortSignal timeout, fail-closed decision matrix (`GUARD_UNAVAILABLE` → block). |
 | `src/prompt_guard/prod_mode.py` | Thin wrapper: parses argv (true/false), resolves the repo root from `__file__`, subprocess-calls `scripts/prod-mode.sh`, propagates its exit code. No chown logic. |
