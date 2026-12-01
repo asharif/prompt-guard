@@ -1,5 +1,5 @@
 /**
- * guard-client.ts — the Phase 1 sidecar client + the decision mapping.
+ * guard-client.ts — the sidecar client + the decision mapping.
  *
  * One fetch to http://127.0.0.1:<port>/score per call, bounded by
  * AbortSignal.any([signal, AbortSignal.timeout(cfg.timeoutMs)]).

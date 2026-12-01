@@ -28,7 +28,7 @@ Wolf Defender Small (ModernBert, 141M) and serves `POST /score` +
 `classifier.py` (the pluggable `Classifier` backend — `WolfDefenderClassifier`),
 `guard.py` (the fail-closed scoring orchestration + self-test), `app.py`
 (Config + App + build_app + main), `deterministic.py` (the model-independent
-pre-filter). Phase 2 (the pi extension, in `pi/`) consumes
+pre-filter). The pi extension (in `pi/`) consumes
 this API. See `SCOUT.md` for the full picture, `README.md` for the API
 contract (server), `pi/README.md` for the extension.
 
@@ -36,7 +36,7 @@ contract (server), `pi/README.md` for the extension.
 
 1. **Fail-closed:** never fabricate `BENIGN`. Model error → `500
    GUARD_ERROR`; errors are never cached. `GUARD_UNAVAILABLE` is the
-   Phase-2 caller's synthesis, not this server's.
+   the pi extension's synthesis, not this server's.
 2. **Never truncate** — inputs beyond `max_tokens` are fully scored and
    warning-logged (an attack may be buried deep in a long file).
 3. **`AutoModelForSequenceClassification` + forced `num_labels=2` +
@@ -51,7 +51,7 @@ contract (server), `pi/README.md` for the extension.
    responses — it's how a fail-closed mapper tells a caller bug from a
    model failure.
 6. **127.0.0.1 binding only.** No LAN exposure.
-7. **`README.md` is the contract of record** for the Phase-2 consumer —
+7. **`README.md` is the contract of record** for the pi extension —
    update it in the same change that alters the API or config.
 8. **Dep floors, not pins** — `uv.lock` is the real pin; the floors only
    bound a fresh re-lock. `huggingface-hub`'s floor must track

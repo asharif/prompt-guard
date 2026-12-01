@@ -36,10 +36,10 @@ Python sidecar that scores *untrusted* text (tool results, web fetches,
 external file reads) with Patronus **Wolf Defender Small**
 (ModernBert, ~141M, Apache-2.0) before it reaches the LLM.
 
-- **Phase 1 (this repo):** the standalone HTTP server. Fully testable with
+- **Sidecar server (this repo):** the standalone HTTP server. Fully testable with
   `curl`, independent of pi. **Status: implementation complete, reviewed
   (2026-11-25, two passes), all tests pass, canaries 5/5 on mps.**
-- **Phase 2 (in-repo, `pi/`):** the pi extension that consumes this API —
+- **Pi extension (in-repo, `pi/`):** the pi extension that consumes this API —
   hooks `tool_result`, fail-closed policy, `/guard` toggle, shadow mode,
   JSONL log with 10 MiB rotation. See `pi/README.md`.
 
@@ -62,7 +62,7 @@ filesystem-based scout cache.
 .
 ├── .gitignore          # .venv/ __pycache__/ guard.log *.pyc pi/node_modules/ pi/coverage/
 ├── .python-version     # 3.12
-├── README.md           # run instructions, API contract, config table, fail-closed semantics, Phase-2 handoff
+├── README.md           # run instructions, API contract, config table, fail-closed semantics, pi extension handoff
 ├── SCOUT.md            # this file (local scout cache, tracked)
 ├── guard.json.default  # example template (shipped); guard.json is local + gitignored
 ├── pyproject.toml      # uv project: 5 runtime deps + coverage (dev); [project.scripts] guard + prompt-guard-selftest + prod-mode; [tool.coverage.*] gate ≥90%
@@ -73,13 +73,13 @@ filesystem-based scout cache.
 │   ├── classifier.py   # Classifier Protocol (runtime_checkable) + WolfDefenderClassifier (Wolf facts as class attrs) + resolve_device/window_tokens/smoothmax_pool + DEFAULT_MODEL_ID
 │   ├── guard.py        # the Guard: GuardError + load_canaries + Guard (cache LRU, deterministic wiring, self-test) — delegates the model to the injected Classifier
 │   ├── app.py          # Config (guard.json + PG_* env, validated) + App (/score + /health) + build_app + main
-│   ├── deterministic.py  # the Phase 3 deterministic pre-filter: NFKC → invisible strip → decode-and-scan → rules
+│   ├── deterministic.py  # the deterministic pre-filter: NFKC → invisible strip → decode-and-scan → rules
 │   ├── prod_mode.py    # thin wrapper: argv → subprocess(prod-mode.sh) → exit code (no chown logic)
 │   ├── selftest.py     # standalone canary runner — the Metal-vs-CPU measurement tool (imports app.py + guard.py)
 │   └── data/           # package data (importlib.resources), never duplicated at repo root
 │       ├── rules.json      # deterministic pre-filter rules (pattern + note); missing/malformed → layer disabled, never fatal
 │       └── canaries.json   # 5 labeled canary texts for the boot self-test
-├── pi/                 # Phase 2 pi extension (TypeScript, vitest)
+├── pi/                 # pi extension (TypeScript, vitest)
 │   ├── index.ts        # entry: tool_result/session_start/session_shutdown hooks, /guard, belowEditor footer widget
 │   ├── guard-config.ts # guard.json load/validate (read-only; no write); EXT_DIR + runtime-dir paths
 │   ├── guard-client.ts # /score client + decision matrix (fail-closed)
@@ -99,7 +99,7 @@ filesystem-based scout cache.
 
 | File | Role |
 |---|---|
-| `src/prompt_guard/deterministic.py` | **The Phase 3 pre-filter.** NFKC → invisible strip → decode-and-scan (base64 ≥24 chars / percent-encoded clusters) → regex rules from `rules.json` (`load_rules()` — missing/malformed → logged + disabled, never raises; bad-regex entries skipped, rest kept). `scan(text, rules)` is pure. Bounded quantifiers only — microseconds over ≤32 KB. |
+| `src/prompt_guard/deterministic.py` | **The deterministic pre-filter.** NFKC → invisible strip → decode-and-scan (base64 ≥24 chars / percent-encoded clusters) → regex rules from `rules.json` (`load_rules()` — missing/malformed → logged + disabled, never raises; bad-regex entries skipped, rest kept). `scan(text, rules)` is pure. Bounded quantifiers only — microseconds over ≤32 KB. |
 | `src/prompt_guard/data/rules.json` | Hand-curated short-circuit rules (`pattern`, `note`). Start with the two example entries (exfil-pipe, instruction-override); grow only with shadow-mode FP evidence. |
 | `src/prompt_guard/classifier.py` | **The classifier layer.** `Classifier` Protocol (runtime_checkable) — the contract every backend follows: `model_id`/`device`/`model_loaded`/`load_error` + `load()` (never raises) + `score()` (raises, returns `{verdict, score, windows}`). `WolfDefenderClassifier` — the reference impl, Wolf facts as class attributes (WINDOW=2046, OVERLAP=64, NUM_LABELS=2, HEAD_SHAPE=(2,384), ATTN_IMPLEMENTATION="eager", TOKENIZER_CAP=10**12). Pure helpers `resolve_device`/`window_tokens` (ValueError on overlap>=window)/`smoothmax_pool` + `DEFAULT_MODEL_ID`. |
 | `src/prompt_guard/guard.py` | **The Guard — fail-closed scoring orchestration.** `GuardError` + `load_canaries` (malformed-file fix: missing/unreadable/non-list → logged + []; entries filtered) + `Guard` (hash LRU, deterministic wiring, fail-closed, `run_selftest`). Delegates the model to the injected `Classifier` (built in `__post_init__` when omitted — the one swap seam); read-side properties delegate (`model_loaded`/`load_error`/`device`). Never imports `app.py`. |
@@ -109,8 +109,8 @@ filesystem-based scout cache.
 | `src/prompt_guard/selftest.py` | `uv run prompt-guard-selftest` — loads model standalone, runs canaries, prints table + device + p50. Exit 0 iff all correct. The tool to compare `PG_DEVICE=mps` vs `cpu` latency. |
 | `tests/` | 133 `unittest` cases, no model weights, per-module files: `test_classifier.py` (window_tokens/smoothmax_pool/resolve_device/WolfDefenderClassifier load+score with mocked transformers/Protocol conformance), `test_guard.py` (injected-mock classifier, cache LRU hit/eviction/race, exactly-once write, fail-closed, run_selftest, load_canaries, load delegation), `test_deterministic.py` (loader edge cases, pipeline, deterministic scoring, cache-first flow), `test_app.py` (Config validation file/env/malformed, App routes 422/200/500, health, build_app, main), `test_selftest.py` (exit codes 0/1/2), `test_prod_mode.py` (argv parsing, subprocess invocation + exit-code propagation, repo-root resolution). Run: `uv run python -m unittest discover -s tests`. |
 | `pyproject.toml` | Runtime deps: `transformers>=5.10.2`, `torch>=2.4`, `fastapi>=0.110`, `uvicorn>=0.29`, `huggingface-hub>=1.5` (floor must track transformers' own `huggingface-hub` requirement — currently `<2.0`). Dev dep: `coverage>=7.17.5`. `[project.scripts]` `guard = "prompt_guard.app:main"`. `[tool.coverage.*]`: `source = ["prompt_guard"]`, `fail_under = 90`, `show_missing`, excludes `__main__` blocks + `...` stubs. Hatchling wheel ships only the `src/prompt_guard` package (code + `data/rules.json` + `data/canaries.json`) — tests, docs, `pi/` and the lockfile stay out. |
-| `README.md` | The contract of record for the Phase-2 consumer: `/score` + `/health` shapes, fail-closed outcome table, config table, Phase-2 handoff. **Update it whenever the API or config changes.** |
-| `pi/index.ts` | Phase 2 entry — `tool_result` (score + policy), `session_start`/`session_shutdown` (log handle + footer), `/guard` command, belowEditor footer widget. |
+| `README.md` | The contract of record for the pi extension: `/score` + `/health` shapes, fail-closed outcome table, config table, pi extension handoff. **Update it whenever the API or config changes.** |
+| `pi/index.ts` | pi extension entry — `tool_result` (score + policy), `session_start`/`session_shutdown` (log handle + footer), `/guard` command, belowEditor footer widget. |
 | `pi/guard-client.ts` | `/score` client — AbortSignal timeout, fail-closed decision matrix (`GUARD_UNAVAILABLE` → block). |
 | `src/prompt_guard/prod_mode.py` | Thin wrapper: parses argv (true/false), resolves the repo root from `__file__`, subprocess-calls `scripts/prod-mode.sh`, propagates its exit code. No chown logic. |
 | `scripts/prod-mode.sh` | The auditable lockdown: `true` → chown -R root:<root's primary group> + files 644 (executables 755) + dirs 755; `false` → restore the invoking user's ownership ($SUDO_USER → $USER, group via `id -gn`). Root-gated (exit 1), bad usage → exit 2, repo root from the script's own path. |
@@ -150,10 +150,10 @@ GET /health                      re-runs canaries UNCACHED + deterministic-layer
   → {ok, model_loaded, device, model_id, num_labels, uptime_s, canary:{all_correct, p50_ms, results[]}}
 ```
 
-`GUARD_UNAVAILABLE` is **not emitted by this server** — the Phase-2 caller
+`GUARD_UNAVAILABLE` is **not emitted by this server** — the pi extension caller
 synthesizes it on connection failure/timeout. Server contract:
 `BENIGN | INJECTION | GUARD_ERROR`. Both `GUARD_ERROR` and
-`GUARD_UNAVAILABLE` are *blocking* in Phase 2.
+`GUARD_UNAVAILABLE` are *blocking* in the pi extension.
 
 ## Notable Patterns & Invariants (load-bearing — do not "fix" these)
 
@@ -252,7 +252,7 @@ in the same commit.
 
 ## Status & Next Steps
 
-- **Phase 1 (this repo, Python sidecar): implementation complete, reviewed
+- **Sidecar server (this repo, Python sidecar): implementation complete, reviewed
   (2026-11-25).** 2026-11-27: restructured to `src/prompt_guard/` layout —
   package (code + `data/` package data) installed editable via uv, console
   scripts `guard` + `prompt-guard-selftest`, wheel ships only the package
@@ -261,12 +261,12 @@ in the same commit.
   load_canaries) / `app.py` (Config + App + build_app + main) — plus config
   validation fixes, a coverage gate (≥90%, `coverage` dev dep; the stdlib
   harness was deleted). 133/133 unit tests green; coverage ~99%; selftest 5/5.
-- **Phase 2 (in-repo, `pi/`):** the pi extension — hooks `tool_result`,
+- **Pi extension (in-repo, `pi/`):** the pi extension — hooks `tool_result`,
   fail-closed policy, `/guard` toggle, shadow mode, JSONL log with 10 MiB
   rotation. See `pi/README.md`.
-- **Phase 3 (deterministic pre-filter, in-repo):** `src/prompt_guard/deterministic.py`
+- **Deterministic pre-filter (in-repo):** `src/prompt_guard/deterministic.py`
   + `data/rules.json` (2 short-circuit rules), `score_text` short-circuits to
-  INJECTION/score 1.0 before the model path. Uncommitted Phase-3 work was
+  INJECTION/score 1.0 before the model path. Uncommitted work was
   in the tree when the restructure landed.
 - **Security & integrity (2026-11-28):** filesystem lockdown —
   `prod-mode` (root-owned repo; files 644 / executables 755 / dirs 755),
