@@ -1,18 +1,21 @@
 # prompt-guard
 
-A small, local, **fail-closed** prompt-injection guard for pi. A `uv`-localized
+A small, local, **fail-closed** prompt-injection guard for agents. A `uv`-localized
 Python sidecar that scores *untrusted* text (tool results, web fetches, external
 file reads) with Patronus **Wolf Defender Small** (ModernBert, 141M, Apache-2.0)
 before it reaches the LLM. Local, zero-network, separate process.
 
-The repo holds two modules: the **sidecar server** (this directory) and the **pi extension** (`pi/`). The extension consumes the API below.
+The repo holds two modules: the **sidecar server** (this directory) — harness-agnostic — and the **pi extension** (`pi/`), the first of (potentially) several harness integrations. The extension consumes the API below.
 
 ## Quickstart
 
 ```bash
 git clone <repo-url> && cd prompt-guard
 hf download patronus-studio/wolf-defender-prompt-injection-small
-uv sync
+# lock the repo down first — the repo and its guard.json are the only policy
+# knobs an agent could rewrite, so only root edits them after this
+sudo uv run prod-mode true
+sudo uv sync                          # the locked repo can't be written by the user
 uv run guard
 ```
 
@@ -43,16 +46,6 @@ PG_DEVICE=mps uv run prompt-guard-selftest   # compare p50 latency
 ```
 
 For the pi extension, see `pi/README.md`.
-
-If you're deploying (a shared or hardened instance), lock the repo down after
-the first run:
-
-```bash
-sudo uv run prod-mode true
-```
-
-The dev flow becomes sudo-everything while locked — see Prod mode below;
-`sudo uv run prod-mode false` restores it.
 
 ## API contract
 
