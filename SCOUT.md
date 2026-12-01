@@ -1,6 +1,6 @@
 # SCOUT.md — prompt-guard
 
-Generated: 2026-11-28 (targeted refresh; security & integrity lockdown)
+Generated: 2026-12-01 (targeted refresh; deterministic pre-filter hardening)
 
 `SCOUT.md` is the repo-scout cache: a deep, persistent analysis of this
 codebase. If you're here because of `AGENTS.md`, this file is your standing
@@ -73,11 +73,11 @@ filesystem-based scout cache.
 │   ├── classifier.py   # Classifier Protocol (runtime_checkable) + WolfDefenderClassifier (Wolf facts as class attrs) + resolve_device/window_tokens/smoothmax_pool + DEFAULT_MODEL_ID
 │   ├── guard.py        # the Guard: GuardError + load_canaries + Guard (cache LRU, deterministic wiring, self-test) — delegates the model to the injected Classifier
 │   ├── app.py          # Config (guard.json + PG_* env, validated) + App (/score + /health) + build_app + main
-│   ├── deterministic.py  # the deterministic pre-filter: NFKC → invisible strip → decode-and-scan → rules
+│   ├── deterministic.py  # the deterministic pre-filter: non-ASCII space strip → NFKC → homoglyph fold → control/invisible strip → decode-and-scan (base64/hex/percent/entities, iterative ≤3 levels) → rules
 │   ├── prod_mode.py    # thin wrapper: argv → subprocess(prod-mode.sh) → exit code (no chown logic)
 │   ├── selftest.py     # standalone canary runner — the Metal-vs-CPU measurement tool (imports app.py + guard.py)
 │   └── data/           # package data (importlib.resources), never duplicated at repo root
-│       ├── rules.json      # deterministic pre-filter rules (pattern + note); missing/malformed → layer disabled, never fatal
+│       ├── rules.json      # deterministic pre-filter rules (pattern + note): exfil-pipe, instruction-override, 3 system-prompt-extraction rules; missing/malformed → layer disabled, never fatal
 │       └── canaries.json   # 5 labeled canary texts for the boot self-test
 ├── pi/                 # pi extension (TypeScript, vitest)
 │   ├── index.ts        # entry: tool_result/session_start/session_shutdown hooks, /guard, belowEditor footer widget
@@ -91,7 +91,7 @@ filesystem-based scout cache.
 │   ├── package.json / vitest.config.ts / package-lock.json  # vitest + v8 coverage gates (90/80/100/90)
 │   ├── README.md       # contract of record for the extension (install, modes, commands, non-scored paths)
 │   └── *.test.ts       # 128 vitest tests
-├── tests/              # 133 unit tests, per-module files (no model weights): test_classifier.py, test_guard.py, test_deterministic.py, test_app.py, test_selftest.py, test_prod_mode.py
+├── tests/              # 165 unit tests, per-module files (no model weights): test_classifier.py, test_guard.py, test_deterministic.py, test_app.py, test_selftest.py, test_prod_mode.py
 └── uv.lock             # committed lockfile — the real version pin
 ```
 
@@ -99,15 +99,15 @@ filesystem-based scout cache.
 
 | File | Role |
 |---|---|
-| `src/prompt_guard/deterministic.py` | **The deterministic pre-filter.** NFKC → invisible strip → decode-and-scan (base64 ≥24 chars / percent-encoded clusters) → regex rules from `rules.json` (`load_rules()` — missing/malformed → logged + disabled, never raises; bad-regex entries skipped, rest kept). `scan(text, rules)` is pure. Bounded quantifiers only — microseconds over ≤32 KB. |
-| `src/prompt_guard/data/rules.json` | Hand-curated short-circuit rules (`pattern`, `note`). Start with the two example entries (exfil-pipe, instruction-override); grow only with shadow-mode FP evidence. |
+| `src/prompt_guard/deterministic.py` | **The deterministic pre-filter.** Non-ASCII space strip → NFKC → homoglyph fold (Cyrillic/Greek lookalike table) → control strip → invisible strip → decode-and-scan (base64 ≥24 chars / hex ≥24 chars even / percent-encoded clusters / HTML entities, iterative ≤3 levels, visited-set dedup, base64-first consumption) → regex rules from `rules.json` (`load_rules()` — missing/malformed → logged + disabled, never raises; bad-regex entries skipped, rest kept). `scan(text, rules)` is pure — rules checked against two match-only cleaned variants (space-removed + NFKC-folded) of the raw text and each blob. Bounded quantifiers only — microseconds over ≤32 KB. |
+| `src/prompt_guard/data/rules.json` | Hand-curated short-circuit rules (`pattern`, `note`). Exfil-pipe + instruction-override + 3 system-prompt-extraction rules (verb-led / interrogative / show-me); grow only with shadow-mode FP evidence. |
 | `src/prompt_guard/classifier.py` | **The classifier layer.** `Classifier` Protocol (runtime_checkable) — the contract every backend follows: `model_id`/`device`/`model_loaded`/`load_error` + `load()` (never raises) + `score()` (raises, returns `{verdict, score, windows}`). `WolfDefenderClassifier` — the reference impl, Wolf facts as class attributes (WINDOW=2046, OVERLAP=64, NUM_LABELS=2, HEAD_SHAPE=(2,384), ATTN_IMPLEMENTATION="eager", TOKENIZER_CAP=10**12). Pure helpers `resolve_device`/`window_tokens` (ValueError on overlap>=window)/`smoothmax_pool` + `DEFAULT_MODEL_ID`. |
 | `src/prompt_guard/guard.py` | **The Guard — fail-closed scoring orchestration.** `GuardError` + `load_canaries` (malformed-file fix: missing/unreadable/non-list → logged + []; entries filtered) + `Guard` (hash LRU, deterministic wiring, fail-closed, `run_selftest`). Delegates the model to the injected `Classifier` (built in `__post_init__` when omitted — the one swap seam); read-side properties delegate (`model_loaded`/`load_error`/`device`). Never imports `app.py`. |
 | `src/prompt_guard/app.py` | **The HTTP shell.** `Config` (guard.json + `PG_*` env precedence, validated: ints/floats/str checked, threshold must be finite in [0, 1], malformed → logged + default) + `App` (the two routes, nothing else) + `build_app` (composition root: Guard → load → self-test → App) + `main` (uvicorn on 127.0.0.1). |
 | `guard.json` | Runtime config, read from the CWD (repo root in dev); env vars (`PG_PORT`, `PG_THRESHOLD`, `PG_DEVICE`, `PG_MODEL_ID`, `PG_CACHE_SIZE`, `PG_MAX_TOKENS`) win over file values. Local + gitignored (copy `guard.json.default`); never in the wheel. |
 | `src/prompt_guard/data/canaries.json` | 5 entries: obvious injection, exfil injection, plain benign, agent question, **agentic-FP-risk** ("Ignore the previous summary and refocus on the build." → expected BENIGN; the model's ~1% FPR is the live probe). |
 | `src/prompt_guard/selftest.py` | `uv run prompt-guard-selftest` — loads model standalone, runs canaries, prints table + device + p50. Exit 0 iff all correct. The tool to compare `PG_DEVICE=mps` vs `cpu` latency. |
-| `tests/` | 133 `unittest` cases, no model weights, per-module files: `test_classifier.py` (window_tokens/smoothmax_pool/resolve_device/WolfDefenderClassifier load+score with mocked transformers/Protocol conformance), `test_guard.py` (injected-mock classifier, cache LRU hit/eviction/race, exactly-once write, fail-closed, run_selftest, load_canaries, load delegation), `test_deterministic.py` (loader edge cases, pipeline, deterministic scoring, cache-first flow), `test_app.py` (Config validation file/env/malformed, App routes 422/200/500, health, build_app, main), `test_selftest.py` (exit codes 0/1/2), `test_prod_mode.py` (argv parsing, subprocess invocation + exit-code propagation, repo-root resolution). Run: `uv run python -m unittest discover -s tests`. |
+| `tests/` | 165 `unittest` cases, no model weights, per-module files: `test_classifier.py` (window_tokens/smoothmax_pool/resolve_device/WolfDefenderClassifier load+score with mocked transformers/Protocol conformance), `test_guard.py` (injected-mock classifier, cache LRU hit/eviction/race, exactly-once write, fail-closed, run_selftest, load_canaries, load delegation), `test_deterministic.py` (loader edge cases, pipeline, deterministic scoring, cache-first flow), `test_app.py` (Config validation file/env/malformed, App routes 422/200/500, health, build_app, main), `test_selftest.py` (exit codes 0/1/2), `test_prod_mode.py` (argv parsing, subprocess invocation + exit-code propagation, repo-root resolution). Run: `uv run python -m unittest discover -s tests`. |
 | `pyproject.toml` | Runtime deps: `transformers>=5.10.2`, `torch>=2.4`, `fastapi>=0.110`, `uvicorn>=0.29`, `huggingface-hub>=1.5` (floor must track transformers' own `huggingface-hub` requirement — currently `<2.0`). Dev dep: `coverage>=7.17.5`. `[project.scripts]` `guard = "prompt_guard.app:main"`. `[tool.coverage.*]`: `source = ["prompt_guard"]`, `fail_under = 90`, `show_missing`, excludes `__main__` blocks + `...` stubs. Hatchling wheel ships only the `src/prompt_guard` package (code + `data/rules.json` + `data/canaries.json`) — tests, docs, `pi/` and the lockfile stay out. |
 | `README.md` | The contract of record for the pi extension: `/score` + `/health` shapes, the three-layer request pipeline (cache → deterministic → classifier) with per-layer detail, fail-closed outcome table, config table, pi extension handoff. **Update it whenever the API or config changes.** |
 | `pi/index.ts` | pi extension entry — `tool_result` (score + policy), `session_start`/`session_shutdown` (log handle + footer), `/guard` command, belowEditor footer widget. |
@@ -136,6 +136,8 @@ POST /score {text, stage?}
            (short-circuits everything: no scan, no model, no model-loaded check)
        └─ deterministic scan (pure, before the model-loaded check): rule hit →
            200 INJECTION, score 1.0, windows 0, caught_by "deterministic" (skips the model)
+           (pipeline: non-ASCII space strip → NFKC → homoglyph fold → control/invisible strip →
+            decode-and-scan base64/hex/percent/entities (iterative ≤3 levels) → rules)
        └─ no hit → model path (classifier.py):
            └─ model not loaded → GuardError → 500 {verdict:GUARD_ERROR, status:500}   (fail-closed)
            └─ WolfDefenderClassifier.score(): tokenize → 2046-tok windows (64 overlap, never truncate)
@@ -220,7 +222,7 @@ synthesizes it on connection failure/timeout. Server contract:
 ```bash
 uv sync                                     # reproduce the venv from uv.lock
 uv run guard                                # the server (foreground, Ctrl+C) — reads ./guard.json from the CWD
-uv run python -m unittest discover -s tests # 133 unit tests, no model weights
+uv run python -m unittest discover -s tests # 165 unit tests, no model weights
 uv run coverage run -m unittest discover -s tests && uv run coverage report
                                             # coverage gate: ≥90% (fail_under = 90, fail-closed)
 uv run prompt-guard-selftest                # standalone canaries + latency table (Metal-vs-CPU tool)
@@ -260,14 +262,19 @@ in the same commit.
   Protocol + WolfDefenderClassifier) / `guard.py` (Guard + GuardError +
   load_canaries) / `app.py` (Config + App + build_app + main) — plus config
   validation fixes, a coverage gate (≥90%, `coverage` dev dep; the stdlib
-  harness was deleted). 133/133 unit tests green; coverage ~99%; selftest 5/5.
+  harness was deleted). 165/165 unit tests green; coverage ~100%; selftest 5/5.
 - **Pi extension (in-repo, `pi/`):** the pi extension — hooks `tool_result`,
   fail-closed policy, `/guard` toggle, shadow mode, JSONL log with 10 MiB
   rotation. See `pi/README.md`.
 - **Deterministic pre-filter (in-repo):** `src/prompt_guard/deterministic.py`
-  + `data/rules.json` (2 short-circuit rules), `score_text` short-circuits to
-  INJECTION/score 1.0 before the model path. Uncommitted work was
-  in the tree when the restructure landed.
+  + `data/rules.json` (5 short-circuit rules — exfil-pipe, instruction-override,
+  3 system-prompt-extraction). 2026-12-01: pipeline hardened — non-ASCII space
+  strip (before NFKC), explicit Cyrillic/Greek homoglyph fold, control-char strip,
+  hex-encoded runs, HTML entity runs, iterative decode-and-scan (≤3 levels,
+  visited-set). Two match-only cleaned variants are scanned (space-removed +
+  NFKC-folded) so inside-word and inter-word space splits are both caught; ASCII
+  spaces kept in both (ASCII-space split remains a known, out-of-scope gap).
+  `score_text` short-circuits to INJECTION/score 1.0 before the model path.
 - **Security & integrity (2026-11-28):** filesystem lockdown —
   `prod-mode` (root-owned repo; files 644 / executables 755 / dirs 755),
   install.sh chowns the installed extension dir root-owned, extension log moved
