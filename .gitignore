@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+guard.log
+*.pyc
+pi/node_modules/
+pi/coverage/
+
+# runtime configs + decision log — local user state, never shipped
+# (ship only the .default templates; copy them to guard.json on first run)
+/guard.json
+pi/guard.json
+pi/guard-log.jsonl
+pi/guard-log.jsonl.1
+
+dist/
+.coverage
+
+# personal/internal design docs — not part of the public repo
+PRD.md
+spec.md

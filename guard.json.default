@@ -1,0 +1,9 @@
+{
+  "port": 8090,
+  "threshold": 0.5,
+  "device": "auto",
+  "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+  "cache_size": 1024,
+  "max_tokens": 32768,
+  "rules_enabled": true
+}

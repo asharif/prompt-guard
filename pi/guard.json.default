@@ -1,0 +1,7 @@
+{
+  "mode": "enforce",
+  "port": 8090,
+  "threshold": 0.5,
+  "timeoutMs": 5000,
+  "skip": []
+}

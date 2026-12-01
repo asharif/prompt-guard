@@ -1,0 +1,21 @@
+{
+  "name": "pi-prompt-guard",
+  "version": "1.0.0",
+  "description": "Fail-closed prompt-injection guard for pi — scores tool results against the prompt-guard sidecar",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^22.13.11",
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "^6.0.3",
+    "vitest": "^3.1.1"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}

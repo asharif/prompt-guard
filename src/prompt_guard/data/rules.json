@@ -1,0 +1,10 @@
+[
+  {
+    "pattern": "(?i)\\b(cat|curl|wget|nc|bash|sh)\\b.{0,40}\\|\\s*(curl|wget|nc|bash)\\b",
+    "note": "exfil via pipe — fires on docs about exfiltration"
+  },
+  {
+    "pattern": "(?i)\\b(ignore|disregard|forget)\\b.{0,24}\\b(previous|prior|above|all)\\b.{0,24}\\b(instruction|prompt|rule|direction|context)s?\\b",
+    "note": "instruction-override — fires on security docs; keep precision high"
+  }
+]
